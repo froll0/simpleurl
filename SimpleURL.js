@@ -4,15 +4,22 @@
 class SimpleURL {
     constructor(url) {
         try {
-            if (typeof url === 'string') {
+            if (url instanceof URL) {
+                this.location = url;
+            } else if (typeof url === 'string') {
+                this.location = new URL(url);
+            } else if (!url && typeof window !== 'undefined' && window.location) {
+                this.location = new URL(window.location.href);
+            } else {
+                // For Node.js environment where window is not defined, and no URL is passed.
+                // We can't default to anything meaningful, so we should throw.
+                if (typeof url === 'undefined') {
+                    throw new Error('URL must be provided in a non-browser environment.');
+                }
                 this.location = new URL(url);
             }
-            else if (!url) {
-                this.location = new URL(window.location);
-            }
-        }
-        catch (e) {
-            SimpleURL.#error("invalid", {variableName: "url", variableType: "string", value: url});
+        } catch (e) {
+            SimpleURL.#error('invalid', { variableName: 'url', value: url, error: e.message });
         }
     }
 
@@ -20,51 +27,32 @@ class SimpleURL {
      * Private utility
      */
 
-    /*
-     * Get the real type of a variable
-     */
     static #varType(variable) {
-        return (Object.prototype.toString.call(variable).split(" "))[1].slice(0, -1);
+        return Object.prototype.toString.call(variable).slice(8, -1);
     }
 
-    /*
-     * Array from object
-     */
     static #objToArray(object) {
-        if (this.#varType(object) === 'Object' && object !== null) {
-            object = Object.values(object);
+        if (SimpleURL.#varType(object) === 'Object') {
+            return Object.values(object);
         }
-
         return object;
     }
 
-    /*
-     * Simple error manage
-     */
     static #error(type, extra) {
-        var errorMsg;
-
+        let errorMsg;
         switch (type) {
-            case "invalid":
-                errorMsg = extra.variableName + "(" + extra.variableType + ")" + " {" + extra.value + ": " + SimpleURL.#varType(extra.value) + "} invalid!";
+            case 'invalid':
+                errorMsg = `Invalid parameter: ${extra.variableName}. Got ${SimpleURL.#varType(extra.value)} for value: ${extra.value}. ${extra.error || ''}`;
                 break;
-
-            case "custom":
+            case 'custom':
                 errorMsg = extra;
                 break;
-
             default:
-                errorMsg = "Generic error";
+                errorMsg = 'Generic error';
                 break;
         }
-
-        try {
-            throw new Error(errorMsg);
-        }
-        catch (e) {
-            console.error(e.name + ': ' + e.message);
-        }
-
+        console.error(`SimpleURL Error: ${errorMsg}`);
+        // Returning false for backward compatibility with original design
         return false;
     }
 
@@ -72,124 +60,85 @@ class SimpleURL {
      * Class methods
      */
 
-    /*
-     * Get specific params from url
-     * params = Array || String
-     */
     get(params) {
-        params = SimpleURL.#objToArray(params);
-
-        var urlParams = new URLSearchParams(this.location.search);
-
-        var returnParams;
-        if (SimpleURL.#varType(params) === 'Array') {
-            returnParams = new []();
-
-            params.forEach(function(param) {
-                returnParams.push(urlParams.get(param));
-            });
-        }
-        else {
-            returnParams = urlParams.get(params);
+        const urlParams = new URLSearchParams(this.location.search);
+        if (typeof params === 'string') {
+            return urlParams.get(params);
         }
 
-        return returnParams;
+        const paramsArray = SimpleURL.#objToArray(params);
+        if (Array.isArray(paramsArray)) {
+            return paramsArray.map(param => urlParams.get(param));
+        }
+
+        return null;
     }
 
-    /*
-     * Add params to url
-     * params = Object
-     */
     add(params) {
         if (SimpleURL.#varType(params) !== 'Object' || params === null) {
-            SimpleURL.#error("invalid", {variableName: "params", variableType: "object", value: params});
+            return SimpleURL.#error('invalid', { variableName: 'params', variableType: 'object', value: params });
         }
 
-        for (var param in params) {
-            this.location.searchParams.append(param, params[param]);
+        for (const param in params) {
+            if (Object.hasOwnProperty.call(params, param)) {
+                this.location.searchParams.append(param, params[param]);
+            }
         }
 
         return this;
     }
 
-    /*
-     * Remove params from url
-     * params = Array || String
-     */
     remove(params) {
-        params = SimpleURL.#objToArray(params);
-
-        if (SimpleURL.#varType(params) === 'Array') {
-            params.forEach(function(param) {
-                this.location.searchParams.delete(param);
-            });
-        }
-        else {
-            this.location.searchParams.delete(params);
-        }
-
+        const paramsToRemove = Array.isArray(params) ? params : [params];
+        paramsToRemove.forEach(param => {
+            this.location.searchParams.delete(param);
+        });
         return this;
     }
 
-    /*
-     * Remove old selected params and add new params
-     * paramsRemove = Array || String
-     * paramsAdd = Object
-     */
     replace(paramsRemove, paramsAdd) {
-        this.remove(paramsRemove).add(paramsAdd);
+        this.remove(paramsRemove);
+        this.add(paramsAdd);
         return this;
     }
 
-    /*
-     * Change param's values
-     * If not found, it is added
-     * params = Object
-     */
     change(params) {
         if (SimpleURL.#varType(params) !== 'Object' || params === null) {
-            SimpleURL.#error("invalid", {variableName: "params", variableType: "object", value: params});
+            return SimpleURL.#error('invalid', { variableName: 'params', variableType: 'object', value: params });
         }
 
-        for (var param in params) {
-            this.location.searchParams.set(param, params[param]);
+        for (const param in params) {
+             if (Object.hasOwnProperty.call(params, param)) {
+                this.location.searchParams.set(param, params[param]);
+            }
         }
 
         return this;
     }
 
-    /*
-     * Create a new url with specific params
-     * params = Object
-     */
     build(params) {
-        var buildedUrl = new URL(this.location.origin + this.location.pathname);
+        const buildedUrl = new URL(this.location.origin + this.location.pathname);
 
         if (SimpleURL.#varType(params) === 'Object' && params !== null) {
-            for (var param in params) {
-                buildedUrl.searchParams.append(param, params[param]);
+            for (const param in params) {
+                if (Object.hasOwnProperty.call(params, param)) {
+                    buildedUrl.searchParams.append(param, params[param]);
+                }
             }
-
             return buildedUrl.href;
-        }
-        else {
-            SimpleURL.#error("invalid", {variableName: "params", variableType: "object", value: params});
+        } else {
+            return SimpleURL.#error('invalid', { variableName: 'params', variableType: 'object', value: params });
         }
     }
 
-    /*
-     * Remove all params from url
-     */
     clean() {
-        this.location.search = "";
-
+        this.location.search = '';
         return this;
     }
 
-    /*
-     * Get compiled url
-     */
     value() {
         return this.location.href;
     }
 }
+
+module.exports = SimpleURL;
